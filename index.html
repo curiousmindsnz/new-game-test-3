@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Simple Murder Mystery Game</title>
+    <style>
+      :root {
+        --bg-a: #13243d;
+        --bg-b: #21486d;
+        --panel: rgba(255, 255, 255, 0.12);
+        --text: #f3f7ff;
+        --accent: #ffd166;
+        --ok: #90ee90;
+        --bad: #ff8fa3;
+        --shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+        color: var(--text);
+        background: radial-gradient(circle at 20% 20%, #1b5d92 0%, transparent 45%),
+          radial-gradient(circle at 80% 80%, #0a1f35 0%, transparent 35%),
+          linear-gradient(145deg, var(--bg-a), var(--bg-b));
+      }
+
+      .panel {
+        width: min(92vw, 560px);
+        background: var(--panel);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 18px;
+        padding: 2rem;
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(4px);
+      }
+
+      h1 {
+        margin-top: 0;
+        margin-bottom: 0.3rem;
+        letter-spacing: 0.5px;
+      }
+
+      p {
+        margin: 0 0 1rem;
+        opacity: 0.9;
+      }
+
+      .small {
+        margin-bottom: 1.5rem;
+        font-size: 0.95rem;
+        opacity: 0.85;
+      }
+
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6rem;
+        margin-bottom: 1rem;
+      }
+
+      .pill {
+        padding: 0.3rem 0.6rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.2);
+        font-weight: 700;
+        font-size: 0.86rem;
+      }
+
+      .buttons {
+        display: grid;
+        gap: 0.8rem;
+      }
+
+      button {
+        border: none;
+        border-radius: 10px;
+        padding: 0.9rem 1rem;
+        font-size: 1rem;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        cursor: pointer;
+        background: #ffffff;
+        color: #102038;
+        transition: transform 120ms ease, box-shadow 120ms ease;
+      }
+
+      button:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 10px 20px rgba(0, 0, 0, 0.2);
+      }
+
+      button:active {
+        transform: translateY(0);
+      }
+
+      .status {
+        margin-top: 1rem;
+        min-height: 1.3rem;
+        font-weight: 600;
+        color: var(--accent);
+      }
+
+      .status.win {
+        color: var(--ok);
+      }
+
+      .status.lose {
+        color: var(--bad);
+      }
+
+      .log {
+        margin: 1rem 0;
+        padding: 0.75rem;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.22);
+        min-height: 90px;
+        line-height: 1.45;
+      }
+
+      .hidden {
+        display: none;
+      }
+
+      @media (max-width: 500px) {
+        .panel {
+          padding: 1.2rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="panel">
+      <section id="roleScreen">
+        <h1>Choose Your Role</h1>
+        <p>A murder happened at Raven Manor. Pick your role to begin.</p>
+
+        <div class="buttons">
+          <button data-role="Detective">Detective</button>
+          <button data-role="Murderer">Murderer</button>
+          <button data-role="Civilian">Civilian</button>
+        </div>
+      </section>
+
+      <section id="gameScreen" class="hidden">
+        <h1>Murder Mystery</h1>
+        <p class="small">Read the text and click buttons to play. The game ends after 4 turns or a final action.</p>
+
+        <div class="meta">
+          <span id="roleMeta" class="pill">Role: -</span>
+          <span id="turnMeta" class="pill">Turn: 1 / 4</span>
+          <span id="clueMeta" class="pill">Clues: 0</span>
+        </div>
+
+        <div id="suspicionHint" class="log" style="min-height: 72px; margin-top: 0;">
+          Suspicion hints will appear here.
+        </div>
+
+        <div id="gameLog" class="log" aria-live="polite"></div>
+
+        <div id="actionButtons" class="buttons"></div>
+      </section>
+
+      <div class="buttons" style="margin-top: 0.6rem;">
+        <button id="restartBtn" class="hidden">Restart Game</button>
+      </div>
+
+      <div id="status" class="status" aria-live="polite"></div>
+    </main>
+
+    <script>
+      let playerRole = null;
+      let turns = 1;
+      let clues = 0;
+      let gameOver = false;
+      let activeSuspect = null;
+      let accusationPhase = false;
+      const foundClues = new Set();
+      const questionedSuspects = new Set();
+
+      const suspects = ["Alex", "Blair", "Casey"];
+      const culprit = suspects[Math.floor(Math.random() * suspects.length)];
+      const suspicion = {
+        Alex: 1,
+        Blair: 1,
+        Casey: 1
+      };
+      const detectiveClueSpots = [
+        { id: "hallway", label: "Collect hallway clue" },
+        { id: "study", label: "Collect study clue" },
+        { id: "garden", label: "Collect garden clue" }
+      ];
+      const detectiveQuestions = [
+        { id: "where", label: "Ask where they were" },
+        { id: "victim", label: "Ask about the victim" },
+        { id: "nervous", label: "Ask why they seem nervous" }
+      ];
+
+      const roleScreen = document.getElementById("roleScreen");
+      const gameScreen = document.getElementById("gameScreen");
+      const statusText = document.getElementById("status");
+      const gameLog = document.getElementById("gameLog");
+      const suspicionHint = document.getElementById("suspicionHint");
+      const roleMeta = document.getElementById("roleMeta");
+      const turnMeta = document.getElementById("turnMeta");
+      const clueMeta = document.getElementById("clueMeta");
+      const actionButtons = document.getElementById("actionButtons");
+      const restartBtn = document.getElementById("restartBtn");
+      const roleButtons = document.querySelectorAll("button[data-role]");
+
+      roleButtons.forEach((button) => {
+        button.addEventListener("click", () => {
+          playerRole = button.dataset.role;
+          startGame(playerRole);
+        });
+      });
+
+      restartBtn.addEventListener("click", () => {
+        location.reload();
+      });
+
+      function startGame(role) {
+        roleScreen.classList.add("hidden");
+        gameScreen.classList.remove("hidden");
+        restartBtn.classList.remove("hidden");
+
+        statusText.className = "status";
+        if (role === "Detective") {
+          statusText.textContent = "Role selected: Detective. Search, question suspects, then make one final accusation.";
+        } else {
+          statusText.textContent = "Role selected: " + role + ". Make your first move.";
+        }
+
+        roleMeta.textContent = "Role: " + role;
+        updateMeta();
+        writeLog("The lights flicker at Raven Manor. Everyone is nervous.");
+        updateSuspicionHints();
+        renderActions();
+      }
+
+      function renderActions() {
+        if (gameOver) {
+          actionButtons.innerHTML = "";
+          return;
+        }
+
+        let actions = [];
+
+        if (playerRole === "Detective") {
+          if (accusationPhase) {
+            actions = [
+              { label: "Accuse Alex", type: "accuse", target: "Alex" },
+              { label: "Accuse Blair", type: "accuse", target: "Blair" },
+              { label: "Accuse Casey", type: "accuse", target: "Casey" }
+            ];
+          } else if (activeSuspect) {
+            actions = detectiveQuestions.map((question) => ({
+              label: question.label,
+              type: "dialogue",
+              suspect: activeSuspect,
+              questionId: question.id
+            }));
+            actions.push({ label: "Back to investigation", type: "back" });
+          } else {
+            actions = detectiveClueSpots
+              .filter((spot) => !foundClues.has(spot.id))
+              .map((spot) => ({
+                label: spot.label,
+                type: "collectClue",
+                clueId: spot.id
+              }));
+
+            suspects.forEach((suspect) => {
+              actions.push({
+                label: questionedSuspects.has(suspect) ? "Question " + suspect + " again" : "Question " + suspect,
+                type: "question",
+                suspect: suspect
+              });
+            });
+
+            if (canStartFinalAccusation()) {
+              actions.push({ label: "Make final accusation", type: "beginAccusation" });
+            }
+          }
+        } else if (playerRole === "Murderer") {
+          actions = [
+            { label: "Hide evidence", type: "hide" },
+            { label: "Frame Alex", type: "frame", target: "Alex" },
+            { label: "Frame Blair", type: "frame", target: "Blair" },
+            { label: "Frame Casey", type: "frame", target: "Casey" },
+            { label: "Stay calm", type: "calm" }
+          ];
+        } else if (playerRole === "Civilian") {
+          actions = [
+            { label: "Watch the room", type: "watch" },
+            { label: "Share rumor with detective", type: "share" },
+            { label: "Hide in the library", type: "hideSafe" },
+            { label: "Trust Alex", type: "trust", target: "Alex" },
+            { label: "Trust Blair", type: "trust", target: "Blair" },
+            { label: "Trust Casey", type: "trust", target: "Casey" }
+          ];
+        }
+
+        actionButtons.innerHTML = "";
+        actions.forEach((action) => {
+          const btn = document.createElement("button");
+          btn.textContent = action.label;
+          btn.addEventListener("click", () => handleAction(action));
+          actionButtons.appendChild(btn);
+        });
+      }
+
+      function handleAction(action) {
+        if (gameOver) {
+          return;
+        }
+
+        let usedTurn = false;
+
+        if (playerRole === "Detective") {
+          usedTurn = playDetective(action);
+        } else if (playerRole === "Murderer") {
+          usedTurn = playMurderer(action);
+        } else if (playerRole === "Civilian") {
+          usedTurn = playCivilian(action);
+        }
+
+        if (!gameOver && usedTurn) {
+          turns += 1;
+          updateMeta();
+          if (turns > 4) {
+            endByTime();
+          }
+        }
+      }
+
+      function playDetective(action) {
+        if (action.type === "collectClue") {
+          foundClues.add(action.clueId);
+          clues += 1;
+          adjustSuspicion(culprit, 2);
+          writeLog(getClueText(action.clueId));
+          updateMeta();
+          updateSuspicionHints();
+          renderActions();
+          return true;
+        }
+
+        if (action.type === "question") {
+          activeSuspect = action.suspect;
+          writeLog("You approach " + action.suspect + ". Choose a dialogue option.");
+          renderActions();
+          return false;
+        }
+
+        if (action.type === "dialogue") {
+          questionedSuspects.add(action.suspect);
+          writeLog(getDialogueText(action.suspect, action.questionId));
+          if (action.suspect === culprit && action.questionId !== "where") {
+            clues += 1;
+            adjustSuspicion(action.suspect, 2);
+          } else {
+            adjustSuspicion(action.suspect, 1);
+          }
+          activeSuspect = null;
+          updateMeta();
+          updateSuspicionHints();
+          renderActions();
+          return true;
+        }
+
+        if (action.type === "back") {
+          activeSuspect = null;
+          writeLog("You step back and review the case notes.");
+          renderActions();
+          return false;
+        }
+
+        if (action.type === "beginAccusation") {
+          accusationPhase = true;
+          activeSuspect = null;
+          statusText.className = "status";
+          statusText.textContent = "Investigation complete. Choose one suspect to accuse.";
+          writeLog("This is your final decision. Pick the person you believe is the murderer.");
+          renderActions();
+          return false;
+        }
+
+        if (action.type === "accuse") {
+          if (action.target === culprit) {
+            finishGame("You accused " + culprit + " correctly. Case closed!", "win");
+          } else {
+            finishGame("Wrong accusation. " + action.target + " is innocent. The culprit escaped.", "lose");
+          }
+          return true;
+        }
+
+        return false;
+      }
+
+      function playMurderer(action) {
+        if (action.type === "hide") {
+          clues = Math.max(0, clues - 1);
+          adjustSuspicion(culprit, -1);
+          writeLog("You quietly hide a key piece of evidence.");
+          updateMeta();
+          updateSuspicionHints();
+          return true;
+        }
+
+        if (action.type === "frame") {
+          adjustSuspicion(action.target, 2);
+          if (action.target !== culprit) {
+            adjustSuspicion(culprit, -1);
+          }
+          writeLog("You leave fake evidence pointing to " + action.target + ".");
+          updateSuspicionHints();
+          return true;
+        }
+
+        if (action.type === "calm") {
+          adjustSuspicion(culprit, -1);
+          writeLog("You act calm and avoid attention.");
+          updateSuspicionHints();
+          return true;
+        }
+
+        return false;
+      }
+
+      function playCivilian(action) {
+        if (action.type === "watch") {
+          clues += 1;
+          adjustSuspicion(culprit, 1);
+          writeLog("You notice someone sneaking out of the kitchen.");
+          updateMeta();
+          updateSuspicionHints();
+          return true;
+        }
+
+        if (action.type === "share") {
+          clues += 1;
+          adjustSuspicion(culprit, 1);
+          writeLog("The detective thanks you for the useful rumor.");
+          updateMeta();
+          updateSuspicionHints();
+          return true;
+        }
+
+        if (action.type === "hideSafe") {
+          writeLog("You stay safe in the library while the mystery unfolds.");
+          updateSuspicionHints();
+          return true;
+        }
+
+        if (action.type === "trust") {
+          adjustSuspicion(action.target, -2);
+          if (action.target === culprit) {
+            finishGame("You trusted " + culprit + ". That was the murderer. You lose.", "lose");
+          } else {
+            writeLog("You trust " + action.target + ". They seem harmless.");
+          }
+          updateSuspicionHints();
+          return true;
+        }
+
+        return false;
+      }
+
+      function endByTime() {
+        if (playerRole === "Detective") {
+          accusationPhase = true;
+          activeSuspect = null;
+          turns = 4;
+          statusText.className = "status";
+          statusText.textContent = "Your investigation time is over. Make your final accusation now.";
+          writeLog("You gathered " + clues + " clue(s). One accusation remains.");
+          renderActions();
+          return;
+        }
+
+        if (playerRole === "Murderer") {
+          finishGame("The night ends without a solid accusation. You got away.", "win");
+          return;
+        }
+
+        if (playerRole === "Civilian") {
+          if (clues >= 2) {
+            finishGame("The detective solves it using your tips. You survive and win.", "win");
+          } else {
+            finishGame("Confusion spreads and no one solves the mystery. You lose.", "lose");
+          }
+        }
+      }
+
+      function finishGame(message, resultType) {
+        gameOver = true;
+        statusText.className = "status " + resultType;
+        statusText.textContent = message;
+        writeLog("Game Over. The murderer was " + culprit + ".");
+        updateSuspicionHints();
+        renderActions();
+      }
+
+      function updateMeta() {
+        turnMeta.textContent = "Turn: " + Math.min(turns, 4) + " / 4";
+        clueMeta.textContent = "Clues: " + clues;
+      }
+
+      function writeLog(text) {
+        gameLog.textContent = text;
+      }
+
+      function canStartFinalAccusation() {
+        return clues >= 3 || (foundClues.size >= 2 && questionedSuspects.size >= 2);
+      }
+
+      function adjustSuspicion(suspect, amount) {
+        suspicion[suspect] = clampSuspicion(suspicion[suspect] + amount);
+      }
+
+      function clampSuspicion(value) {
+        return Math.max(0, Math.min(6, value));
+      }
+
+      function updateSuspicionHints() {
+        const hints = suspects.map((suspect) => {
+          return suspect + ": " + getSuspicionHintText(suspicion[suspect]);
+        });
+
+        suspicionHint.textContent = hints.join(" | ");
+      }
+
+      function getSuspicionHintText(value) {
+        if (value <= 1) {
+          return "seems calm.";
+        }
+
+        if (value <= 3) {
+          return "seems a little uneasy.";
+        }
+
+        if (value <= 5) {
+          return "seems nervous.";
+        }
+
+        return "seems extremely suspicious.";
+      }
+
+      function getClueText(clueId) {
+        const clueText = {
+          hallway: {
+            Alex: "You find a polished shoe mark in the hallway. It matches Alex's fancy shoes.",
+            Blair: "You find glittery fabric caught on a hallway nail. It matches Blair's scarf.",
+            Casey: "You find wet dirt in the hallway. It looks like it came from Casey's gardening boots."
+          },
+          study: {
+            Alex: "A torn schedule in the study shows Alex lied about being busy elsewhere.",
+            Blair: "A perfume scent lingers near the study desk. Blair was here recently.",
+            Casey: "A broken drawer handle has green paint on it, the same shade on Casey's gloves."
+          },
+          garden: {
+            Alex: "Near the garden gate, you find a gold button missing from Alex's coat.",
+            Blair: "In the garden, you find a silver ring that Blair tried to hide.",
+            Casey: "Fresh tracks in the mud lead straight to Casey's garden tools."
+          }
+        };
+
+        return clueText[clueId][culprit];
+      }
+
+      function getDialogueText(suspect, questionId) {
+        const guiltyAnswers = {
+          Alex: {
+            where: "Alex hesitates. 'I was in the lounge... no, wait, near the stairs.'",
+            victim: "Alex crosses their arms. 'The victim owed me money, but that's all.'",
+            nervous: "Alex glances at the door. 'Because I know you'll blame me first.'"
+          },
+          Blair: {
+            where: "Blair forces a smile. 'I was practicing piano, alone... nobody heard me though.'",
+            victim: "Blair looks annoyed. 'We argued earlier, but it was a small argument.'",
+            nervous: "Blair grips the chair. 'This room is too warm. That's all.'"
+          },
+          Casey: {
+            where: "Casey wipes mud off one shoe. 'I was outside, then inside, then... I forgot.'",
+            victim: "Casey looks away. 'The victim threatened to fire me this morning.'",
+            nervous: "Casey swallows hard. 'Because someone is spreading lies about me.'"
+          }
+        };
+
+        const innocentAnswers = {
+          Alex: {
+            where: "Alex answers quickly. 'I was fixing the radio in the lounge.'",
+            victim: "Alex sighs. 'We argued once, but nothing serious.'",
+            nervous: "Alex shrugs. 'A murder would make anyone nervous.'"
+          },
+          Blair: {
+            where: "Blair nods. 'I was at the piano the whole time. The staff heard me playing.'",
+            victim: "Blair says softly, 'The victim was strict, but I had no reason to hurt them.'",
+            nervous: "Blair frowns. 'I dislike police questions, that is all.'"
+          },
+          Casey: {
+            where: "Casey points outside. 'I was trimming hedges in the garden.'",
+            victim: "Casey answers, 'The victim paid me every week. We got along fine.'",
+            nervous: "Casey folds their arms. 'This place feels haunted tonight.'"
+          }
+        };
+
+        if (suspect === culprit) {
+          return guiltyAnswers[suspect][questionId];
+        }
+
+        return innocentAnswers[suspect][questionId];
+      }
+    </script>
+  </body>
+</html>
